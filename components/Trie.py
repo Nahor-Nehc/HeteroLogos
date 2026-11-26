@@ -22,14 +22,14 @@ class PhonemeTrie:
         #* scoring parameters
         
         #* complexity
-        self.phoneme_weight = 5 # the cost per phoneme
         self.length_factor = 6
         self.exponent = 3
-        # each phoneme gets the above cost, which is then multiplied by x.
-        # x is the length_factor divided by the length of the word.
+        # we divide the length_factor by the number of phonemes
+        # then raise it to the power of the exponent to extremise values.
         # This increases complexity as it incentivises longer words.
-        # higher length functions means shorter words are penalised more.
-        # the phoneme_weight is left unchanged if len(word) == length_factor
+        # higher length factors means shorter words are penalised more.
+        self.cpw_threshold = self._calculate_complexity(1.2)  # complexity per word threshold
+        # if we have a bunch of two letter words we discard them
         
         #* strength
         self.max_children_checked = 5
@@ -124,7 +124,7 @@ class PhonemeTrie:
         
         #! set strength and complexity parameters here (dpw, etc...)
         
-        self._tile(phonemes, 0, self.root, [], False, 0, 0, 0, results)
+        self._tile(phonemes, 0, self.root, [], False, results)
         
         #! set strength and complexity parameters back to defaults
         
@@ -157,18 +157,18 @@ class PhonemeTrie:
         
         return words
     
-    def _calculate_complexity(self, current_phoneme_number, word):
-        child_complexity = self.phoneme_weight * current_phoneme_number
-        child_complexity *= (self.length_factor ** self.exponent) / (len(word) ** self.exponent)
+    def _calculate_complexity(self, current_phoneme_number):
+        child_complexity = (self.length_factor ** self.exponent) / (current_phoneme_number ** self.exponent)
+        # print("calculating", current_phoneme_number, child_complexity)
         return child_complexity
 
     def _tile(self, phonemes: list[Phoneme], position: int,
               current_node: TrieNode, current_sentence: list[str],
               word_added: bool,
-              current_distance: float, 
-              current_phoneme_number: float,
-              current_complexity: float,
-              results: dict[tuple[str|tuple, ...], tuple[float, float]]):
+              results: dict[tuple[str|tuple, ...], tuple[float, float]],
+              current_distance: float = 0,
+              current_phoneme_number: int = 1,
+              current_complexity: float = 0):
         """Recursively tiles the list of phonemes with a list of words
 
         :param phonemes: the list of phonemes to tile
@@ -184,7 +184,7 @@ class PhonemeTrie:
         :param current_distance: the distance of the current sentence
         :type current_distance: float
         :param current_phoneme_number: number of phonemes in the current word
-        :type current_distance: float
+        :type current_distance: int
         :param results: a dictionary of the results. the key is the
         tuple of words and the value is (distance, complexity)
         :type results: dict[tuple[str|tuple], tuple[float, float]]
@@ -192,10 +192,9 @@ class PhonemeTrie:
 
         # check we have reached the end
         if position >= len(phonemes):
-            if not current_sentence:
-                return None
 
-            # check enough syllables
+            # check enough syllables to tile sentence already
+            # i.e. we just added a word to the sentence
             if word_added:
                 # add the accumulated sentence to the results
                 results[tuple(current_sentence)] = (current_distance, current_complexity)
@@ -207,10 +206,8 @@ class PhonemeTrie:
                 if not remaining_words:
                     return None
                 
-                min_len = np.min([len(w) for w in remaining_words])
-                
-                #! add some value to current complexity
-                added_complexity = self._calculate_complexity(current_phoneme_number, "a" * int(min_len))
+                # add some value to current complexity
+                added_complexity = self._calculate_complexity(current_phoneme_number)
                 
                 #! temporarily cap number of leftover words
                 result = [*current_sentence, tuple(remaining_words[:5])]
@@ -228,6 +225,11 @@ class PhonemeTrie:
         # calculate the distance per word
         if current_sentence:
             if current_distance / len(current_sentence) >= self.dpw_threshold:
+                return None
+        
+        # calculate the distance per word
+        if current_sentence:
+            if current_complexity / len(current_sentence) >= self.cpw_threshold:
                 return None
 
         # get the next phoneme
@@ -264,7 +266,7 @@ class PhonemeTrie:
                     # ? we need a way to penalise short words which tile the phoneme exactly e.g. 'a'
                     
                     child_complexity = self._calculate_complexity(
-                        current_phoneme_number, word)
+                        current_phoneme_number)
 
                     # tile on root node
                     self._tile(
@@ -273,10 +275,11 @@ class PhonemeTrie:
                         current_node=self.root,
                         current_sentence=current_sentence + [word],
                         word_added=True,
+                        results=results,
                         current_distance=current_distance + child_distance,
-                        current_phoneme_number=0,
-                        current_complexity=current_complexity + child_complexity,
-                        results=results)
+                        current_phoneme_number=1,
+                        current_complexity=current_complexity + child_complexity
+                        )
 
             # then tile on child node
             self._tile(
@@ -285,10 +288,10 @@ class PhonemeTrie:
                 current_node=current_node.children[child_phoneme],
                 current_sentence=current_sentence,
                 word_added=False,
+                results=results,
                 current_distance=current_distance + child_distance,
                 current_phoneme_number=current_phoneme_number + 1,
-                current_complexity=current_complexity,
-                results=results
+                current_complexity=current_complexity
             )
 
 
