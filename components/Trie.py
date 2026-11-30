@@ -23,7 +23,7 @@ class PhonemeTrie:
         
         #* complexity
         self.length_factor = 6
-        self.exponent = 3
+        self.exponent = 1.7
         # we divide the length_factor by the number of phonemes
         # then raise it to the power of the exponent to extremise values.
         # This increases complexity as it incentivises longer words.

@@ -54,7 +54,8 @@ We want to find the phonemes of every word.
 Decide whether we want to search the dictionary every time a character is entered or to wait until the end of the word has been typed.
 If the word is not recognised by the CMUdict then we need to use phonemizer to guess the pronounciation.
 We need a way for the user to correct the pronounciation though in case it is incorrect.
-The phonemizer should not be used unless the word is finished.
+The phonemizer should not be used unless the word is finished (space is pressed).
+
 
 (Want)
 We need to consider if the word has multiple possible pronounciations. If it does, we need to be able to hold both pronounciations in memory, and when looking up the possible next word calculate the branches on both trees. Alternatively if this is too time intensive we could ask the user which pronounciation they want to use.
@@ -89,41 +90,31 @@ The difference in stress is not too important but can improve the strength of th
 
 It contains the method used for finding the distance between two phonemes.
 
-Naive method: we will use the SPE feature vectors and calculate a simple Hamming distance between the features of the feature vectors. We will use a PhonemeDistanceMatrix to hold the pre-calculated values for the phonemes' distance.
-
-Complex method: ??????
-- use SPE feature vector as baseline
-- compute weights for each feature from confusion matricies in research (consonants)
-- validate for vowels
-
-Ideal method:
-- use the matricies at [https://sites.google.com/site/similaritymatrices/publications] to find phoneme-wise distances
-
-Consider the idea of salience used by Kondrak 2002 [https://utoronto.scholaris.ca/server/api/core/bitstreams/4e55c1c2-74e3-4927-930f-cdd7b9636e98/content] 
-
+We use the `aline` function at the `nltk` python library (using a conversion between ARPABET and IPA used by `nltk`) to generate a phoneme distance matrix which is used to looked up the distances between two phonemes.
 
 #### Search (depth first)
 
 (Need)
 The inputs are the trie and the list of phonemes to match.
-Once the end of the overhang is hit by the search, we can just output every word left in the subtree
+Once the end of the overhang is hit by the search, we can just output every word left in the subtrie
 
 We start a recursive search where each recursive state contains the following information:
 - position: current input phoneme index
 - current node: current trie position
 - current sentence: words found so far
 - word added: whether a word ended recently
-- current score: accumulated phoneme distance
-- results: dictionary mapping word tuples ("sentences") to scores
+- current distance: accumulated phoneme distance
+- current complexity: accumulated phoneme complexity
+- results: dictionary mapping word tuples ("sentences") to (distance, complexity)
 
 (will we reach recursion limit? depends on longest sequence of phonemes of a word so likely not)
 
 We compare the current input phoneme with every child phoneme of the current node using the Phoneme's distance method.
 
-We then only proceed down to the children which meet a distance per word threshold in order to cut down the search space. The fewer children we proceed with yields increased strength as only the most closely fitting phonemes will continue. But also leads to reduced complexity as small single phoneme words will be able to score 0.
+We then only proceed down to the children which meet a distance per word threshold in order to cut down the search space. The fewer children we proceed with yields increased strength as only the most closely fitting phonemes will continue. But also leads to reduced complexity as small single phoneme words will have 0 distance.
+We also have a complexity per word threshold that we do not want to exceed to prevent a simple chain of one/two letter words.
 
-
-If the child node contains words, we can add that word to the current sentence, then recursively search for matches for the next input phoneme -- passing on an updated score as well, and setting the next trie node to search to be the root.
+If the child node contains words, we can add that word to the current sentence, then recursively search for matches for the next input phoneme -- passing on an updated distance and complexity as well, and setting the next trie node to search to be the root.
 
 We then explore the same child (supposing it does not end on a word), recursively searching for a match for the next input phoneme but setting the next trie node to search to be the child.
 
@@ -140,7 +131,13 @@ In order to do this, it could be useful to consider some concrete examples of wh
 
 # Notes for me
 
+Decrease the constants for longer phoneme sequence
+Refactor to use heaps?
+Dynamically change thresholds and max children on the fly to cull more branches?
+Maintain a certain size stack by removing bad performing branches?
 
-add additional value to distance for complexity (+10 * (n/len(word))) maybe
-because exact small words score 0 - which doesn't allow for multiplicative factoring of current_word_distance
+we need to check that the input words are not in the tiled results so pass in the word at tiling initiation? but how to know which bit of the word corresponds? phonemize each word individually so we can input the list of words at the top to check the output doesnt include it?
+remember to strip the words in tiling word.strip("()1234567890 ") to remove pronounciation markings
+
+Is there a way to map complexity and distance to a mroe comprehensible metric? saying this heterlogous sentence has complexity 43 doesnt make a lot of sense intuitively? would influence a redesign of the complexity scoring system to match the intuition
 
