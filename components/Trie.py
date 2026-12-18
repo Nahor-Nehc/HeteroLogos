@@ -1,5 +1,5 @@
 import os
-import numpy as np
+import heapq
 
 from components.Phoneme import Phoneme
 from components.PhonemeDistanceMatrix import PhonemeDistanceMatrix
@@ -12,12 +12,86 @@ class TrieNode:
         # words that end at this node (handles homophones)
         self.words: list[str] = []
 
+class TileInstance:
+    def __init__(self,
+                 phonemes: list[Phoneme],
+                 position: int,
+                 current_node: TrieNode,
+                 current_sentence: list[str],
+                 word_added: bool,
+                 current_distance: float,
+                 current_phoneme_number: int,
+                 current_complexity_distance: float):
+        
+        self.distance_weight = 1
+        self.complexity_distance_weight = 1
+        
+        self.values = [
+            phonemes,
+            position,
+            current_node,
+            current_sentence,
+            word_added,
+            current_distance,
+            current_phoneme_number,
+            current_complexity_distance,
+        ]
+        
+        self._d = {
+            "phonemes": phonemes,
+            "position": position,
+            "current_node": current_node,
+            "current_sentence": current_sentence,
+            "word_added": word_added,
+            "current_distance": current_distance,
+            "current_phoneme_number": current_phoneme_number,
+            "current_complexity_distance": current_complexity_distance
+        }
+    
+    def to_tile(self):
+        return self.values
+    
+    def __abs__(self):
+        return self._d["current_distance"] * self.distance_weight + \
+               self._d["current_complexity_distance"] * self.complexity_distance_weight
+    
+    def __le__(self, other: "TileInstance"):
+        if not isinstance(other, TileInstance):
+            raise TypeError(f"'<=' not supported between instances of 'TileInstance' and '{type(other)}'")
+
+        return abs(self) <= abs(other)
+    
+    def __lt__(self, other:"TileInstance"):
+        if not isinstance(other, TileInstance):
+            raise TypeError(f"'<' not supported between instances of 'TileInstance' and '{type(other)}'")
+
+        return abs(self) < abs(other)
+    
+    
+    def __ge__(self, other:"TileInstance"):
+        if not isinstance(other, TileInstance):
+            raise TypeError(f"'>=' not supported between instances of 'TileInstance' and '{type(other)}'")
+
+        return abs(self) >= abs(other)
+    
+    def __gt__(self, other:"TileInstance"):
+        if not isinstance(other, TileInstance):
+            raise TypeError(f"'>' not supported between instances of 'TileInstance' and '{type(other)}'")
+
+        return abs(self) > abs(other)
+
 
 class PhonemeTrie:
     def __init__(self):
         self.root = TrieNode()
         self.pdm = PhonemeDistanceMatrix(
             os.path.join("assets", "arpabet_delta_matrix.csv"))
+
+        self._tile_started = False
+        self._n_iter = 2250
+        self._heap = []
+        self.result_buffer = {}
+
 
         #* scoring parameters
         
@@ -28,7 +102,7 @@ class PhonemeTrie:
         # then raise it to the power of the exponent to extremise values.
         # This increases complexity as it incentivises longer words.
         # higher length factors means shorter words are penalised more.
-        self.cpw_threshold = self._calculate_complexity(1.2)  # complexity per word threshold
+        self.cpw_threshold = self._calculate_complexity_distance(2)  # complexity per word threshold
         # if we have a bunch of two letter words we discard them
         
         #* strength
@@ -36,7 +110,7 @@ class PhonemeTrie:
         # the max children checked is a useful measurement for strength as only
         # the most closely aligned phonemes will advance to the next recursive
         # step
-        self.dpw_threshold = 20  # distance per word threshold
+        self.dpw_threshold = 10  # distance per word threshold
         # near the mean for 'closely fitting phonemes'
         # The fewer children we proceed with yields increased strength
         # as only the most closely fitting phonemes will continue.
@@ -78,6 +152,37 @@ class PhonemeTrie:
 
             extension = "    " if is_last_child else "│   "
             self._str_helper(child, prefix + extension, lines, is_root=False)
+            
+    @staticmethod
+    def _remove_comments(s:str) -> str:
+        return s.split("#")[0].strip()
+    
+    @staticmethod
+    def create(filepath):
+        
+        with open(filepath, "r") as f:
+            text = f.read()
+    
+            cmudict = text.splitlines()
+    
+        trie = PhonemeTrie()
+    
+        for entry in cmudict:
+            removed_comments = PhonemeTrie._remove_comments(entry)
+            if removed_comments:
+                _entry = removed_comments.split(" ")
+                word = _entry[0]
+                phonemes = _entry[1:]
+                trie.insert(word=word, phonemes=phonemes)
+    
+        return trie
+        
+    def pickle(self, outputName):
+        import pickle
+        
+        with open(os.path.join("data", outputName + ".pkl"), "wb") as file:
+            pickle.dump(self, file)
+        
 
     def insert(self, phonemes: list[str], word: str):
         """Insert a word indexed by its phoneme sequence."""
@@ -111,7 +216,7 @@ class PhonemeTrie:
             node = node.children[phoneme]
         return node.words  # only words that terminate exactly here
 
-    def find_tilings(self, phonemes: list[Phoneme]) -> dict[tuple[str, ...], tuple[float, float]]:
+    def find_tilings(self, phonemes: list[Phoneme], n=None) -> dict[tuple[str, ...], tuple[float, float]]:
         """
         Find all ways to tile the phoneme sequence with known words.
         Returns a list of sentences (each sentence is a list of words).
@@ -120,15 +225,39 @@ class PhonemeTrie:
         # we want to have options to be able to check for
         # complexity and strength which we can pass into the helper _tile
 
-        results = {}
         
-        #! set strength and complexity parameters here (dpw, etc...)
+        self.tile_start(phonemes)
+        while self._tile_started:
+            # print("a")
+            self.tile_ticker(n)
+            # print(len(self._heap))
+        return self.result_buffer
+
+    
+    def tile_start(self, phonemes: list[Phoneme]):
+        self._tile_started = True
+        self._heap = []
+        root = TileInstance(phonemes, 0, self.root, [], False, 0, 1, 0)
+        heapq.heappush(self._heap, root)
+    
+    def tile_ticker(self, n=None):
+        """return finished results"""
+        if n is None:
+            n = self._n_iter
         
-        self._tile(phonemes, 0, self.root, [], False, results)
+        if not self._tile_started:
+            return None
         
-        #! set strength and complexity parameters back to defaults
         
-        return results
+        for _ in range(n):
+            if not self._heap:
+                self._tile_started = False
+                return None
+            t = heapq.heappop(self._heap)
+            res = self._tile(*t.to_tile())
+            if res is not None:
+                self.result_buffer[res[0]] = res[1]
+        
 
     def get_all_words(self, start_node: TrieNode | None = None, inclusive: bool = True) -> list[str]:
 
@@ -157,7 +286,7 @@ class PhonemeTrie:
         
         return words
     
-    def _calculate_complexity(self, current_phoneme_number):
+    def _calculate_complexity_distance(self, current_phoneme_number):
         child_complexity = (self.length_factor ** self.exponent) / (current_phoneme_number ** self.exponent)
         # print("calculating", current_phoneme_number, child_complexity)
         return child_complexity
@@ -165,10 +294,9 @@ class PhonemeTrie:
     def _tile(self, phonemes: list[Phoneme], position: int,
               current_node: TrieNode, current_sentence: list[str],
               word_added: bool,
-              results: dict[tuple[str|tuple, ...], tuple[float, float]],
               current_distance: float = 0,
               current_phoneme_number: int = 1,
-              current_complexity: float = 0):
+              current_complexity_distance: float = 0):
         """Recursively tiles the list of phonemes with a list of words
 
         :param phonemes: the list of phonemes to tile
@@ -185,9 +313,6 @@ class PhonemeTrie:
         :type current_distance: float
         :param current_phoneme_number: number of phonemes in the current word
         :type current_distance: int
-        :param results: a dictionary of the results. the key is the
-        tuple of words and the value is (distance, complexity)
-        :type results: dict[tuple[str|tuple], tuple[float, float]]
         """
 
         # check we have reached the end
@@ -197,7 +322,8 @@ class PhonemeTrie:
             # i.e. we just added a word to the sentence
             if word_added:
                 # add the accumulated sentence to the results
-                results[tuple(current_sentence)] = (current_distance, current_complexity)
+                result = tuple(current_sentence)
+                distances = (current_distance, current_complexity_distance)
 
             else:
                 # flush the rest of the node and add to results
@@ -207,13 +333,13 @@ class PhonemeTrie:
                     return None
                 
                 # add some value to current complexity
-                added_complexity = self._calculate_complexity(current_phoneme_number)
+                added_complexity = self._calculate_complexity_distance(current_phoneme_number)
                 
                 #! temporarily cap number of leftover words
-                result = [*current_sentence, tuple(remaining_words[:5])]
-                results[tuple(result)] = (current_distance, current_complexity+added_complexity)
+                result = tuple([*current_sentence, tuple(remaining_words[:5])])
+                distances = (current_distance, current_complexity_distance+added_complexity)
 
-            return None
+            return (result, distances)
         
             
         # check node has no more children
@@ -227,9 +353,11 @@ class PhonemeTrie:
             if current_distance / len(current_sentence) >= self.dpw_threshold:
                 return None
         
-        # calculate the distance per word
-        if current_sentence:
-            if current_complexity / len(current_sentence) >= self.cpw_threshold:
+        # calculate the complexity distance per word (as long as over 3 words)
+        # this means we are more likely to accept sentences starting with
+        # short words
+        if len(current_sentence) >= 3:
+            if current_complexity_distance / len(current_sentence) >= self.cpw_threshold:
                 return None
 
         # get the next phoneme
@@ -261,98 +389,45 @@ class PhonemeTrie:
                 for word in words:
 
                     # calculate complexity
-                    # ? temporary solution -> longer words means lower distance
-                    # ? penalise short words
-                    # ? we need a way to penalise short words which tile the phoneme exactly e.g. 'a'
+                    # longer words means lower distance
                     
-                    child_complexity = self._calculate_complexity(
+                    child_complexity_distance = self._calculate_complexity_distance(
                         current_phoneme_number)
 
                     # tile on root node
-                    self._tile(
+                    t = TileInstance(
                         phonemes=phonemes,
                         position=position+1,
                         current_node=self.root,
                         current_sentence=current_sentence + [word],
                         word_added=True,
-                        results=results,
                         current_distance=current_distance + child_distance,
                         current_phoneme_number=1,
-                        current_complexity=current_complexity + child_complexity
+                        current_complexity_distance=current_complexity_distance + child_complexity_distance
                         )
+                    
+                    heapq.heappush(self._heap, t)
 
             # then tile on child node
-            self._tile(
+            t = TileInstance(
                 phonemes=phonemes,
                 position=position+1,
                 current_node=current_node.children[child_phoneme],
                 current_sentence=current_sentence,
                 word_added=False,
-                results=results,
                 current_distance=current_distance + child_distance,
                 current_phoneme_number=current_phoneme_number + 1,
-                current_complexity=current_complexity
+                current_complexity_distance=current_complexity_distance
             )
+            heapq.heappush(self._heap, t)
 
 
 
 
-def remove_comments(s: str) -> str:
-    return s.split("#")[0].strip()
 
-
-def create_trie():
-    import pickle
-
-    with open(os.path.join("data", "cmudict.txt"), "r") as f:
-        text = f.read()
-
-        cmudict = text.splitlines()
-
-    trie = PhonemeTrie()
-
-    for entry in cmudict:
-        removed_comments = remove_comments(entry)
-        if removed_comments:
-            _entry = removed_comments.split(" ")
-            word = _entry[0]
-            phonemes = _entry[1:]
-            trie.insert(word=word, phonemes=phonemes)
-
-    with open(os.path.join("data", "cmudict_trie.pkl"), "wb") as file:
-        pickle.dump(trie, file)
-
-    # print(trie)
-
-
-def create_baby_trie():
-    with open("baby_cmudict.txt", "r") as f:
-        text = f.read()
-
-        cmudict = text.splitlines()
-
-    trie = PhonemeTrie()
-
-    for entry in cmudict:
-        removed_comments = remove_comments(entry)
-        if removed_comments:
-            _entry = removed_comments.split(" ")
-            word = _entry[0]
-            phonemes = _entry[1:]
-            trie.insert(word=word, phonemes=phonemes)
-
-    with open(os.path.join("data", "baby_cmudict_trie.pkl"), "wb") as file:
-        pickle.dump(trie, file)
-
-
-def create_dictionary():
-    pass
 
 
 if __name__ == "__main__":
 
-    import re
-    import time
-    import pickle
-
-    create_trie()
+    t = PhonemeTrie.create(os.path.join("data", "cmudict.txt"))
+    t.pickle("test")

@@ -36,14 +36,15 @@ The second step is to search for all words which could populate the overhang. Th
 - For each possible word, recursively check for next possible word of the new overhang
 - (store a tuple in a dictionary (word length, word location in overhang, word) which reduces repeat checks)
 
+### Syntax analysis
+
+Our result should be grammatically sensible which means following syntactic rules such as verb conjugation, noun declension, etc.
+However it would require categorising each word in the dictionary and potentially manually inputting syntax rules which would be time consuming.
 
 ### LLM prediction
 
-In order to refine the suggestions made, an open-weight (maybe local) LLM can be used to score each suggestion made by the brute force IPA lookup.
-
-### Syntax analysis
-
-This section may be made redundant by the implicit check performed by the LLM but it could be useful. However it would require categorising each word in the dictionary and potentially manually inputting syntax rules which would be time consuming.
+In order to refine the suggestions made, an open-weight (ideally local) LLM can be used to score each suggestion made by the brute force IPA lookup.
+Theoretically we may not need a frontier model because we are not interested in the direct output the model is able to provide. At a minimum, we need a model that 'understands' that adjectives come before nouns, and subjects come before verbs and objects to provide our syntax analysis.
 
 ## Design
 
@@ -58,7 +59,7 @@ The phonemizer should not be used unless the word is finished (space is pressed)
 
 
 (Want)
-We need to consider if the word has multiple possible pronounciations. If it does, we need to be able to hold both pronounciations in memory, and when looking up the possible next word calculate the branches on both trees. Alternatively if this is too time intensive we could ask the user which pronounciation they want to use.
+We should consider if the word has multiple possible pronounciations. If it does, we need to be able to hold both pronounciations in memory, and when looking up the possible next word calculate the branches on both trees. Alternatively if this is too time intensive we could ask the user which pronounciation they want to use.
 
 (Cosmetic)
 We will try and link the two sequences of phonemes together using tags such as \[i\]gnore, \[o\]verhang, and \[f\]orce match.
@@ -107,8 +108,6 @@ We start a recursive search where each recursive state contains the following in
 - current complexity: accumulated phoneme complexity
 - results: dictionary mapping word tuples ("sentences") to (distance, complexity)
 
-(will we reach recursion limit? depends on longest sequence of phonemes of a word so likely not)
-
 We compare the current input phoneme with every child phoneme of the current node using the Phoneme's distance method.
 
 We then only proceed down to the children which meet a distance per word threshold in order to cut down the search space. The fewer children we proceed with yields increased strength as only the most closely fitting phonemes will continue. But also leads to reduced complexity as small single phoneme words will have 0 distance.
@@ -120,13 +119,15 @@ We then explore the same child (supposing it does not end on a word), recursivel
 
 Once we reach the end of the graph, we add the accumulated sentence to the results.
 
+We use recursion implicitly, storing recursion states in a heap (ordered by a weighted sum of complexity distance and distance). This allows us to search through most promising states first and also to discard the most costly states when we hit a certain max_heap_size.
+
 #### Search Pruning
 
 We need a way to cut down the search space because the CMUdict contains a vast quantity of possible words.
 
 In order to do this, it could be useful to consider some concrete examples of what makes certain words feel closer in sound to others:
 - if the entire sequence consists of close, but not exactly the same phonemes vs if the entire sequence is the same apart from one large deviation?
-- 
+- we 
 
 
 # Notes for me
